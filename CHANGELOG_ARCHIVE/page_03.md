@@ -1,0 +1,565 @@
+# CHANGELOG ARCHIVE — page 3 of 3
+
+  `dielectric_mermin_f64.wgsl` (Mermin dielectric ε(k,ω) with plasma dispersion function),
+  `dielectric_multicomponent_f64.wgsl` (multi-species Mermin with per-species susceptibility),
+  `bgk_relaxation_f64.wgsl` (two-pass BGK relaxation for kinetic plasma),
+  `euler_hll_f64.wgsl` (1D Euler fluid with HLL approximate Riemann solver).
+  Total WGSL shaders: 712 → 716.
+- **`PlasmaPhysics` shader category** in provenance registry for dielectric, kinetic, and
+  fluid plasma shaders. 4 provenance records with full evolution notes.
+- **Magic number evolution**: cosine similarity and correlation CPU references now use
+  `eps::SAFE_DIV` instead of ad-hoc `1e-14`/`1e-15` literals.
+- **Stale template debris removed**: `shaders/templates/elementwise_add.wgsl.template`
+  (leftover from the `{{SCALAR}}` system deleted in the precision lean-out).
+- **Clone optimization**: `solver_state.rs` Nelder-Mead shrinkage avoids temporary
+  reference to clone.
+
+### Changed — Precision Model Lean-Out (Mar 8 2026)
+
+- **3-tier precision model**: Removed `Precision::F16` (aspirational, zero production callers),
+  `templates.rs` (411-line `{{SCALAR}}` template system, zero production callers),
+  `compile_shader_universal`, `compile_op_shader`, `compile_template` (all zero production callers).
+  Net -798 lines of dead code. `Precision` enum now has exactly 3 variants: `F32`, `F64`, `Df64` —
+  directly aligned with coralReef's `Fp64Strategy::F32Only` / `Native` / `DoubleFloat`.
+- **coralReef IPC precision hint**: `CompileWgslRequest` now includes `fp64_strategy` field
+  (`"native"`, `"double_float"`, `"f32_only"`) alongside the legacy `fp64_software` boolean.
+  `precision_to_coral_strategy()` maps barraCuda's `Precision` to coralReef's strategy string.
+  Phase 1 servers ignore the new field via `serde(skip_serializing_if)`.
+
+### Added — Deep Debt Evolution Sprint (Mar 8 2026)
+
+- **Fp64Strategy routing for all f64 reduce ops** — `ProdReduceF64`, `NormReduceF64`,
+  `FusedMapReduceF64`, and `ReduceScalarPipeline` now route through `GpuDriverProfile::fp64_strategy()`.
+  On Hybrid devices (Ada Lovelace RTX 4070, NVK), workgroup shared memory uses DF64 (f32-pair)
+  accumulators instead of native f64, preventing zero-output from unreliable f64 shared memory.
+- **3 new DF64 reduce shaders** — `prod_reduce_df64.wgsl`, `norm_reduce_df64.wgsl`,
+  `fused_map_reduce_df64.wgsl` mirror their native f64 counterparts using `shared_hi`/`shared_lo`
+  f32-pair workgroup memory with `df64_add`, `df64_mul` reduction.
+- **`ReduceScalarPipeline` compile_shader_f64 routing** — replaced direct
+  `device.device.create_shader_module()` calls with `device.compile_shader_f64()`, routing through
+  the full compilation chain (driver patching, sovereign compiler, coralReef IPC).
+- **`PRIMAL_NAME` constant** (`barracuda-core`) — canonical `const PRIMAL_NAME: &str = "barraCuda"`
+  replaces 5 scattered string literals. Self-knowledge in one definition.
+- **`SpringDomain` capability-based evolution** — replaced hardcoded 6-variant enum with
+  `struct SpringDomain(pub &'static str)` newtype. barraCuda no longer embeds compile-time
+  knowledge of other primals in its type system. New domains are runtime-extensible via
+  `SpringDomain("anyName")`. Associated constants (`HOT_SPRING`, `WET_SPRING`, etc.) preserve
+  ergonomics and backward compatibility.
+
+### Added — Deep Audit and Quality Evolution (Mar 7 2026)
+
+- **`service` subcommand** — genomeBin compliance for systemd/init systems: Unix socket transport,
+  PID file (`$XDG_RUNTIME_DIR/barracuda/barracuda.pid`), systemd `READY=1` notification, graceful shutdown
+- **Dynamic capability derivation** — discovery file now derives `capabilities`, `provides`, and
+  `methods` arrays from `REGISTERED_METHODS` source of truth instead of hardcoded arrays
+- **Thread-local GPU test throttling** — `OwnedSemaphorePermit` held in `thread_local!` storage
+  transparently limits concurrent GPU access during `cargo test` without changes to individual tests;
+  reduced intermittent GPU failures from ~103 to 2
+- **`bytes::Bytes` zero-copy** — `TensorStorage::read_to_cpu()`, `WorkUnit.data`, `CompletedWork.data`
+  return `Bytes` instead of `Vec<u8>` for zero-copy I/O boundaries
+- **Precision test refactoring** — `precision_tests.rs` split into core tests (~700 lines) and
+  `precision_tests_validation.rs` (edge cases, E2E, fault tests, ~270 lines)
+- **DF64 rewrite test refactoring** — `tests.rs` split into core/chaos/fault (~406 lines) and
+  `tests_nak.rs` (NAK/NVK stress tests, ~318 lines)
+
+### Changed — Deep Audit and Quality Evolution (Mar 7 2026)
+
+- **Lint migration** — `#[allow(dead_code)]` on CPU reference implementations now carries
+  `reason = "..."` parameter; `#[expect(dead_code)]` used only where functions are truly dead
+- **`#[expect(clippy::suspicious_arithmetic_impl)]`** → `#[allow(...)]` in complex division
+  (lint no longer fires in current clippy versions)
+- **`eprintln!`** → `tracing::warn!` in sovereign validation harness (library code)
+- **RPC `String` parameters** — module-level docs explain why `String` (not `&str`) is correct
+  for serde RPC boundaries
+- **CI coverage** — `--ignore-run-fail` for report generation with intermittent GPU failures;
+  `--fail-under-lines 90` set to `continue-on-error: true` (requires GPU hardware runner)
+- **Discovery hardcoding removed** — capabilities, provides, and methods derived from
+  `REGISTERED_METHODS` instead of hardcoded arrays
+
+### Added — Cross-Spring Rewiring and Modern Systems (Mar 7 2026)
+
+- **Cross-spring evolution timeline** (`shaders::provenance`) — 10 chronological events tracking
+  when hotSpring precision shaders (DF64 S58), wetSpring bio shaders (HMM V90), neuralSpring
+  stats (S69/S100) evolved to benefit other springs; `evolution_report()` generator
+- **Provenance dates** — all 27 shader records now carry `created` and `absorbed` dates
+- **6 new provenance records** — `stress_virial`, `verlet_neighbor`, `batch_ipr`, `hmm_forward`,
+  `hfb_gradient`, `welford_mean_variance` with full cross-spring consumer tracking
+- **`PrecisionRoutingAdvice`** (`device::driver_profile`) — `F64Native`, `F64NativeNoSharedMem`,
+  `Df64Only`, `F32Only` from toadStool S128 f64 shared-memory discovery
+- **`mean_variance_to_buffer()`** (`ops::variance_f64_wgsl`) — GPU-resident fused Welford output
+  stays as `wgpu::Buffer` for zero-readback chained pipelines
+- **`BatchedOdeRK45F64`** (`ops::rk45_adaptive`) — full-trajectory adaptive Dormand-Prince integrator
+  on GPU with host-side step-size control (atol/rtol/max_steps), from wetSpring V95
+
+### Added — Cross-Spring Integration and API Evolution (Mar 7 2026)
+
+- **Cross-spring shader provenance registry** (`shaders::provenance`) — programmatic tracking
+  of Write → Absorb → Lean shader evolution across `HotSpring`, `WetSpring`, `NeuralSpring`,
+  `AirSpring`, `GroundSpring` domains; 27 shader records with evolution dates, cross-spring matrix query, evolution timeline
+- **coralReef Phase 10 rewire** — `compile_wgsl_direct()` for direct WGSL→native compilation,
+  `supported_archs()` query, fallback to SPIR-V path
+- **Cross-spring validation suite** (`tests/cross_spring_validation.rs`) — provenance, tolerance,
+  Welford, eps guards, Verlet list validation
+- **Cross-spring benchmark suite** (`tests/cross_spring_benchmark.rs`) — throughput measurement
+  for Welford, tolerance, Verlet, eps guards, provenance queries
+- **Shader validation harness** (`device::test_harness`) — `validate_wgsl_shader`,
+  `validate_df64_shader`, `validate_shader_batch` via naga (no GPU required)
+- **Builder patterns** — `SeasonalGpuParams::builder()`, `HmmForwardArgs`, `CgLatticeBuffers` +
+  `CgSolverConfig`, `GillespieModel`, `Rk45DispatchArgs`, `Dada2DispatchArgs`,
+  `SpinOrbitInputs`, `LeapfrogBuffers`, `RbfTrainingData` + `RbfTrainedModel`
+
+### Removed — API Cleanup (Mar 7 2026)
+
+- **Deprecated PPPM constructors** — `PppmGpu::new()` and `PppmGpu::new_with_driver()` removed
+  (deprecated since v0.3.0, zero callers; use `from_device()`)
+- **All 9 `#[expect(clippy::too_many_arguments)]`** — eliminated via parameter structs/builders
+
+### Changed — Capability Evolution (Mar 7 2026)
+
+- **Akida SDK paths** — hardcoded system paths extracted to `AKIDA_SDK_SYSTEM_DIRS` constant
+  shared between `akida.rs` and `kernel_router.rs`
+
+### Changed — coralReef Phase 10 IPC Alignment and Deep Debt (Mar 7 2026)
+
+- **IPC method names** — `compiler.compile` → `shader.compile.spirv`, `compiler.compile_wgsl`
+  → `shader.compile.wgsl`, `compiler.health` → `shader.compile.status` per wateringHole semantic
+  naming standard; backward-compat fallback for pre-Phase 10 coralReef
+- **`capabilities()` method** — new `shader.compile.capabilities` endpoint preferred over
+  health-response embedded arch list for architecture enumeration
+- **AMD GPU support** — `arch_to_coral()` now maps RDNA2 (`gfx1030`), RDNA3 (`gfx1100`),
+  CDNA2 (`gfx90a`) per coralReef Phase 10 multi-vendor evolution
+- **Discovery evolution** — file-based capability scan checks `shader.compile` (Phase 10)
+  before `shader_compiler` (legacy), then well-known filename fallback
+- **Smart module decomposition** — `provenance.rs` (767 lines) → `provenance/` module
+  (types/registry/report); `coral_compiler.rs` (735 lines) → `coral_compiler/` module
+  (types/discovery/cache/jsonrpc/client)
+- **40+ `#[allow(dead_code)]` documented** — all CPU reference implementations now carry
+  `reason = "CPU reference implementation for GPU parity validation"` parameter
+- **`#[expect(clippy::suspicious_arithmetic_impl)]`** → `#[allow]` with documented reason
+  for complex division (lint no longer fires in current clippy)
+- **Magic numbers** — workload threshold `1024` → `DENSE_CPU_THRESHOLD` named constant;
+  discovery filename `coralreef-core.json` → `LEGACY_DISCOVERY_FILENAME` const
+- **Test strengthening** — 5 coral_compiler `let _ = result` tests replaced with conditional
+  assertions; new `test_connection_state_transitions` test
+- **Capability version bump** — IPC `provides` versions updated to `0.3.3`
+
+### Added — Deep Debt Resolution and Compliance (Mar 6 2026)
+
+- **Autocorrelation GPU op** (`ops/autocorrelation_f64_wgsl.rs`, `shaders/stats/autocorrelation_f64.wgsl`) —
+  general 1D autocorrelation C(lag) for lags `0..max_lag` in a single dispatch, with CPU reference tests
+- **R-squared and covariance API** — `CorrelationResult::r_squared()`, `CorrelationResult::covariance()`,
+  and convenience methods on `CorrelationF64` for direct GPU calculation
+- **CPU reference tests** for SCS-CN runoff, Stewart yield-water, and Blaney-Criddle ET₀ ops
+- **JSON-RPC notification tests** — `test_notification_no_response`, `test_notification_null_id_no_response`
+
+### Fixed — Deep Debt Resolution (Mar 6 2026)
+
+- **JSON-RPC 2.0 notification compliance** — `handle_line()` returns `None` for notifications
+  (absent or null `id`), per spec: "The Server MUST NOT reply to a Notification". Both TCP and
+  Unix socket handlers updated
+- **DF64 divisor bug** — `mean_variance_df64.wgsl` changed `if divisor.hi > 0.0` to
+  `if df64_to_f64(divisor) > 0.0`, correctly handling small positive DF64 values where `hi == 0.0`
+- **NVK f64 probe reliability** — `GpuDriverProfile::fp64_strategy()` now consults
+  `cached_basic_f64_for_key` before heuristic fallback, preventing incorrect native f64
+  dispatch on drivers that advertise but fail f64 compilation
+- **4 high-severity unwrap/expect eliminated** — `device/registry.rs` (let-else),
+  `batched_elementwise_f64/executor.rs` (Result propagation), `linalg/svd.rs` (let-else),
+  `batched_rk4_sweep.rs` (Vec<Option> pattern eliminated entirely in both integrate methods)
+- **RwLock poison recovery** — all 6 `expect("RwLock poisoned")` in `autotune.rs` replaced
+  with `unwrap_or_else(PoisonError::into_inner)`, recovering data instead of panicking
+- **6 unsafe unwrap_unchecked eliminated** — `GuardedEncoder` and `PooledBuffer` replaced
+  `unsafe { unwrap_unchecked() }` with safe `expect()` calls documented by ownership invariants
+- **ODE zero-copy optimization** — `ode_generic.rs` RK4 inner loop now uses pre-allocated
+  scratch buffers and direct slice borrows for params, eliminating `3 × batch_size × n_steps`
+  allocations per integration
+
+### Changed — Deep Debt Resolution (Mar 6 2026)
+
+- **Capability-based primal discovery** — `coral_compiler.rs` refactored to scan
+  `$XDG_RUNTIME_DIR/ecoPrimals/` for any JSON manifest advertising `"shader_compiler"`
+  capability, replacing hardcoded `coralreef-core.json` filename lookup
+- **`etcetera` crate eliminated** — XDG directory resolution in `ncbi_cache.rs` replaced
+  with pure `std::env::var` implementation; dependency removed from workspace and crate Cargo.toml
+- **Feature gating fixes** — `ode_generic.rs` GPU test and `chi_squared.rs` import properly
+  gated behind `#[cfg(feature = "gpu")]`
+- **Test environment safety** — `EnvGuard` RAII struct for `std::env::set_var`/`remove_var`
+  in tests, centralizing unsafe env access
+
+### Added — Spring Absorption and Architecture Evolution (Mar 4-5 2026)
+
+- **`GpuView<T>` persistent buffer API** (`pipeline/gpu_view.rs`) — typed handle to
+  GPU-resident data that eliminates per-call host↔device round-trips. Supports
+  `upload()`, `download()`, `upload_into()`, and `uninit()` with typed safety for
+  f64, f32, u32, i32. Targets 80×–600× improvement for statistical reductions
+  vs per-call pattern (Kokkos dispatch gap)
+- **Buffer-resident fused reduction methods** — `VarianceF64::mean_variance_buffer()`
+  and `CorrelationF64::correlation_full_buffer()` / `correlation_buffer()` accept
+  `&wgpu::Buffer` instead of `&[f64]`, enabling zero-copy chaining with `GpuView`
+- **Nuclear physics shaders** (absorbed from hotSpring): `deformed_gradient_f64.wgsl`,
+  `deformed_potentials_f64.wgsl`, `deformed_density_energy_f64.wgsl`,
+  `semf_pure_gpu_f64.wgsl`, `semf_batch_f64.wgsl`, `chi2_batch_f64.wgsl`,
+  `spin_orbit_pack_f64.wgsl` — full HFB/Skyrme + BCS + Broyden + observables chain
+- **VACF dot product shader** (absorbed from hotSpring): `vacf_dot_f64.wgsl` —
+  per-particle velocity autocorrelation for GPU-resident transport
+- **Anderson Lyapunov shaders** (absorbed from groundSpring): `anderson_lyapunov_f64.wgsl`
+  and `anderson_lyapunov_f32.wgsl` — transfer-matrix localization with xoshiro128** PRNG
+- **airSpring elementwise ops** — SCS-CN runoff (op 17), Stewart yield ratio (op 18),
+  Blaney-Criddle ET₀ (op 19) added to `batched_elementwise_f64.wgsl`
+- **HMM forward/backward shaders** (`bio/hmm_forward_f64.wgsl`, `bio/hmm_backward_f64.wgsl`)
+  — full-pass log-domain forward-backward algorithm replacing neuralSpring's per-step
+  Tensor loops. Single dispatch per timestep with logsumexp for numerical stability
+- **FFT radix-2 shader** (`spectral/fft_radix2_f64.wgsl`) — Cooley-Tukey butterfly stage
+  for real-valued FFT. Multi-pass dispatch orchestrated by Rust driver
+- **Chi-squared special functions** (`special/chi_squared_f64.wgsl`) — CDF via regularized
+  lower incomplete gamma (series expansion), quantile via Newton-Raphson with Lanczos
+  gamma. Both ops in a single shader selected by params.op
+- **13-tier tolerance architecture** (absorbed from groundSpring V74) — `DETERMINISM` through
+  `EQUILIBRIUM` with `eps::` guard constants (`SAFE_DIV`, `SSA_FLOOR`, `UNDERFLOW`,
+  `OVERFLOW`, `LOG_FLOOR`, `DENSITY_FLOOR`, `PROB_FLOOR`) and `eps::midpoint()` for
+  overflow-safe averaging
+- **F64 pipeline cache warming** — `WarmupOp::MeanVarianceF64`, `CorrelationF64`,
+  `SumReduceF64` added to scientific warmup preset, eliminating cold-start latency for
+  statistical workloads
+- **DF64 NVK validation tests** — CG solver kernel and Yukawa cell-list kernel patterns
+  added to `df64_rewrite.rs` tests, validating compound assignments, PBC wrapping, and
+  nested arithmetic through the full Naga→DF64→validate pipeline
+- **coralNAK scaffold plan** (`specs/coralnak/SCAFFOLD_PLAN.md`) — detailed analysis of
+  NAK's f64 transcendental gaps (from_nir.rs, builder.rs, ir.rs, legalize.rs, sm70_encode.rs),
+  repository structure, extraction steps, fix strategy, and public API design. Ready to
+  apply when org repo fork lands
+
+### Added
+- **Fused mean+variance shader** (`shaders/reduce/mean_variance_f64.wgsl`) — single-pass
+  Welford algorithm with grid-stride loop and workgroup tree reduction. Computes both
+  mean and variance in one GPU dispatch, eliminating intermediate CPU round-trips.
+  Absorbed from Kokkos `parallel_reduce` patterns
+- **Fused correlation shader** (`shaders/stats/correlation_full_f64.wgsl`) — 5-accumulator
+  single-pass Pearson correlation (sum_x, sum_y, sum_xx, sum_yy, sum_xy). Returns
+  mean_x, mean_y, var_x, var_y, and pearson_r from a single kernel launch. Absorbed
+  from Kokkos `parallel_reduce` with `JoinOp` patterns
+- **`CorrelationResult` struct** — rich return type from fused correlation with all
+  five statistics (means, variances, Pearson r) from a single dispatch
+- **`VarianceF64::mean_variance()`** — returns `[mean, variance]` from a single fused
+  GPU pass
+- **`TensorContext::acquire_pooled_output_f64()`** — f64-sized pooled buffer allocation
+- **`TensorContext::acquire_pooled_bytes()`** — raw byte-sized pooled buffer allocation
+- **Subgroup capability detection** — `DeviceCapabilities` now reports
+  `subgroup_min_size`, `subgroup_max_size`, `f64_shaders`, with `has_subgroup_info()`
+  and `preferred_subgroup_size()` accessors. Prep work for wgpu subgroup intrinsics
+  when stabilized upstream
+- **`BindGroupLayoutSignature::two_input_reduction()`** — layout for 2-input
+  reduction/correlation ops (2 read, 1 rw, 1 uniform)
+- **`BindGroupLayoutSignature::three_input_reduction()`** — layout for 3-input
+  reduction ops like weighted dot (3 read, 1 rw, 1 uniform)
+
+- **DF64 fused mean+variance shader** (`shaders/reduce/mean_variance_df64.wgsl`) — Welford
+  algorithm with all accumulation in DF64 (f32-pair, ~48-bit mantissa). Uses `df64_from_f64()`
+  for buffer I/O and DF64 arithmetic for the grid-stride + tree reduction hot path.
+  Enables ~10x throughput on consumer GPUs (1:64 fp64:fp32 ratio)
+- **DF64 fused correlation shader** (`shaders/stats/correlation_full_df64.wgsl`) — 5-accumulator
+  Pearson correlation with all accumulation in DF64. Same algorithm as the f64 variant but
+  routes arithmetic through DF64 core-streaming
+- **`ComputeDispatch::df64()`** — DF64 shader compilation path for the compute dispatch
+  builder, prepending df64_core + df64_transcendentals to the shader source
+
+### Fixed
+- **DF64 naga rewriter NAK/NVK compound assignment bug** — `rewrite_f64_infix_full()` now
+  correctly handles compound assignments (`+=`, `-=`, `*=`, `/=`), named expression references
+  (`let` bindings), and Load expressions with invalid naga spans. Before this fix, compound
+  assignments desugared into bare expressions (destroying the assignment), and named variables
+  expanded into their full expression trees. Root cause: naga IR represents `let` bindings as
+  expression handles (not variable references) and compound assignments as `Store(ptr, Binary(op,
+  Load(ptr), rhs))` where the Load has no source span. The rewriter now carries per-function
+  context (`RewriteCtx`) with `named_expressions`, `local_var_names`, and
+  `compound_targets` maps. Resolves the P1 from hotSpring's DF64 NAK handoff
+
+### Changed
+- **DF64 precision tier evolution** — 15 f64 ops now participate in the three-tier
+  precision model (f32 / DF64 / f64). `Fp64Strategy` from `GpuDriverProfile` selects
+  the optimal shader at dispatch time:
+  - **Native/Concurrent** GPUs (Titan V, V100, MI250): use native f64 shaders (unchanged)
+  - **Hybrid** GPUs (consumer RTX 40xx, RDNA3, Intel Arc): use DF64 core-streaming variants
+    that run polynomial/accumulation arithmetic on the f32 core array (~10x throughput)
+- **Fused ops** — `variance_f64`, `correlation_f64` select between dedicated f64 and DF64
+  fused shaders based on `Fp64Strategy`
+- **Reduction/stats ops** — `covariance_f64`, `cosine_similarity_f64`, `weighted_dot_f64`
+  use naga-guided `rewrite_f64_infix_full()` to auto-generate DF64 bridge variants. Infix
+  f64 arithmetic routes through DF64; buffer format stays `array<f64>` (no marshalling)
+- **Special functions** — `bessel_i0/j0/j1/k0`, `digamma_f64`, `beta_f64`, `hermite_f64`
+  use the same naga-guided auto-rewrite. Polynomial evaluation runs in DF64; builtins
+  (`exp`, `sqrt`, `abs`) remain native f64
+- **`batched_elementwise_f64`** — `Fp64Strategy::Hybrid` path pre-injects math_f64
+  polyfills, applies naga-guided DF64 rewrite, and compiles via `compile_shader_df64()`.
+  Falls back to native f64 if the rewriter can't handle the shader complexity
+- **10 additional f64 ops evolved to TensorContext path** — `covariance_f64`,
+  `bessel_i0`, `bessel_j0`, `bessel_j1`, `bessel_k0`, `digamma_f64`, `beta_f64`,
+  `hermite_f64`, `cosine_similarity_f64`, `weighted_dot_f64` migrated from raw
+  `ComputeDispatch` with per-call buffer allocation to `TensorContext` with pooled
+  buffers, pipeline cache, and bind group cache. Total migrated: 15 ops
+- **Stats ops evolved to TensorContext path** — `mean.rs`, `sum.rs`, `prod.rs`
+  migrated from raw `ComputeDispatch` with per-call buffer allocation to
+  `TensorContext` with pooled buffers, pipeline cache, and bind group cache.
+  Eliminates per-op buffer allocation overhead in steady state
+- **Weighted dot shader binding order** — reordered `weighted_dot_f64.wgsl` group 0
+  bindings to match `BindGroupLayoutSignature` convention (read → rw → uniform)
+- **`VarianceF64` fused dispatch** — evolved from 2-pass (mean → deviation) via
+  `ComputeDispatch` to single-pass Welford via `TensorContext` + pipeline cache
+- **`CorrelationF64` fused dispatch** — evolved from multi-dispatch via
+  `ComputeDispatch` to single 5-accumulator pass via `TensorContext` + pipeline cache
+- **Comprehensive codebase audit** — full pass across all quality gates, sovereignty,
+  documentation, error handling, and idiomatic Rust patterns (736 files changed)
+- **Documentation completeness** — added `///` doc comments to all undocumented `pub`
+  items across ~300 files, resolving all `missing_docs` warnings. `RUSTDOCFLAGS="-D warnings"`
+  now passes clean
+- **Bind address evolution** — IPC bind address resolved via priority chain:
+  `--bind` flag → `BARRACUDA_IPC_BIND` → `BARRACUDA_IPC_HOST`:`BARRACUDA_IPC_PORT` →
+  `127.0.0.1:0`. Eliminates hardcoded `127.0.0.1` while keeping secure localhost default
+- **Smart file refactoring** — `multi_gpu/strategy.rs` (639 lines) split into
+  `gpu_pool.rs` (basic round-robin pool) and `multi_device_pool.rs` (advanced quota-based
+  selection). `driver_profile/mod.rs` tests extracted to `tests.rs`. Barrel modules
+  (`ops/mod.rs`) and single-concern files (`creation.rs`) kept as-is per analysis
+- **Async discovery evolution** — `Substrate::discover_all_async()` and
+  `DeviceRegistry::discover_async()` provide non-blocking alternatives to the sync
+  `pollster::block_on` variants. Async contexts now avoid executor thread starvation
+- **Sovereignty compliance** — replaced all hardcoded primal names (`hotSpring`,
+  `wetSpring`, `neuralSpring`, `toadStool`) in production code and tests with
+  capability-based identifiers (`lattice_qcd`, `marine_bio`, `ml_inference`,
+  `orchestration layer`)
+- **Error handling evolution** — replaced `expect()`/`panic!()` in production code
+  with `Result<T, BarracudaError>` returning `InvalidInput` or `Internal` variants
+- **Magic number extraction** — replaced bare numeric literals with named constants
+  (`BYTES_PER_MB`, `LARGE_INPUT_BUFFER_MB`, etc.) in staging and GPU executor
+- **`Arc<WgpuDevice>` removal** — `BarraCudaPrimal` now stores `Option<WgpuDevice>`
+  directly, cloning only where `Tensor` APIs require `Arc`
+- **Lint cleanup** — fixed all unfulfilled `#[expect]` annotations, resolved
+  `inclusive_range` and `large_stack_arrays` diagnostics, added `cfg_attr(test, ...)`
+  for test-only lint suppressions
+- **CI coverage enforcement** — added `--fail-under-lines 80` to `cargo llvm-cov`
+  and artifact upload for `lcov.info`
+- **`deny.toml` cleanup** — removed unused license allowances (`AGPL-3.0`,
+  `BSD-3-Clause`, `BSL-1.0`, `MPL-2.0`, `Unicode-DFS-2016`)
+
+### Quality
+- `cargo fmt --all -- --check` — clean
+- `cargo clippy --workspace --all-targets --all-features -- -D warnings` — zero warnings
+- `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` — clean
+- `cargo deny check` — advisories/bans/licenses/sources OK
+- 3,262 tests across 28 integration test suites (4 drifted orphaned dirs removed, three_springs wired in)
+- ~75% line coverage on llvmpipe; 90% target requires GPU hardware CI runner
+
+## [0.3.3] - March 4, 2026
+
+### Changed
+- **wgpu 22 → 28 + naga 22.1 → 28** — major GPU stack upgrade. All wgpu API
+  changes propagated across the codebase (~800 call-site updates):
+  - `Maintain::Wait` / `MaintainBase::Poll` → `PollType::Wait` / `PollType::Poll`
+  - `create_shader_module_spirv` → `create_shader_module_passthrough`
+  - `push_constant_ranges` removed; `immediate_size` added to `PipelineLayoutDescriptor`
+  - `entry_point` now `Option<&str>` in pipeline descriptors
+  - `set_bind_group` second argument now `Option<&BindGroup>`
+  - `request_adapter` returns `Result` (was `Option`)
+  - `DeviceDescriptor` gains `experimental_features` and `trace` fields
+  - `on_uncaptured_error` handler evolved to `Arc<dyn UncapturedErrorHandler>`
+  - `pop_error_scope` → `ErrorScopeGuard` pattern via `push_error_scope().pop()`
+  - Naga IR: new `Statement` / `Expression` variants for barriers, atomics, ray queries
+- **`Arc<wgpu::Device>` / `Arc<wgpu::Queue>` removed** — wgpu 28 makes `Device` and
+  `Queue` internally `Clone`. Removed redundant `Arc` wrappers from `GuardedDeviceHandle`,
+  `WgpuDevice`, `BufferPool`, `PppmGpu`, `ComputeGraph`, and `PppmPipelines`.
+  `device_arc()` → `device_clone()`, `queue_arc()` → `queue_clone()`,
+  `inner_arc()` removed, `from_existing()` takes plain types
+- **tokio 1.40 → 1.50** — workspace dependency bumped to current stable
+- **Dependency alignment** — `serde_json` now uses `workspace = true` in barracuda
+  crate; tokio dev-dependency aligned with workspace (was pinned to 1.35)
+- **Workgroup size constants** — introduced `WORKGROUP_SIZE_COMPACT = 64` alongside
+  existing `WORKGROUP_SIZE_1D = 256` in `device::capabilities`. Replaced ~80 bare
+  `div_ceil(64)` and `div_ceil(256)` magic numbers across 68 files with named constants
+- **Lint cleanup** — fixed 33 unfulfilled `#[expect]` annotations: removed stale
+  `dead_code` / `unused_imports` expectations, correctly classified dead entry-point
+  functions vs. transitively-live helpers, removed unused `wgpu::util::DeviceExt` imports
+
+### Fixed
+- `wgpu::Id` removed in wgpu 28 — replaced `buffer.global_id()` with stable hash and
+  `device.global_id()` with `format!("{device:?}")` / `device.hash()`
+- `wgpu::Features::SPIRV_SHADER_PASSTHROUGH` constant removed — `has_spirv_passthrough()`
+  now checks `adapter_info.backend == Backend::Vulkan` (SPIR-V passthrough is a Cargo feature)
+- `enumerate_adapters()` now async — all call sites updated with `.await` or `pollster::block_on`
+- `AdapterInfo` new required fields (`device_pci_bus_id`, `subgroup_min_size`,
+  `subgroup_max_size`, `transient_saves_memory`) — populated in all manual constructors
+
+### Quality
+- `cargo check --workspace --all-features` clean
+- `cargo clippy --workspace --all-features` — zero warnings
+- `cargo deny check` — advisories/bans/licenses/sources OK
+- `cargo fmt --all` clean
+- 112/112 device tests passing
+- Zero unfulfilled `#[expect]` annotations in test profile
+
+## [0.3.2] - March 3, 2026
+
+### Added
+- **3 new ET₀ operations** — `MakkinkEt0` (op 14), `TurcEt0` (op 15), `HamonEt0` (op 16)
+  with WGSL shader implementations and CPU reference functions
+- **`GuardedDeviceHandle`** — RAII-wrapped `wgpu::Device` that automatically protects all
+  `create_*` calls with atomic encoder barriers, eliminating wgpu-core races codebase-wide
+
+### Removed
+- **`sourdough-core` dependency** — lifecycle (`PrimalLifecycle`, `PrimalState`) and health
+  (`PrimalHealth`, `HealthStatus`, `HealthReport`) traits internalized into `barracuda-core`.
+  barraCuda is now fully standalone with zero cross-primal dependencies
+- **`async-trait` dependency** — replaced with native `BoxFuture` type alias and `Box::pin`
+  for object-safe async trait methods
+- **Dead feature flags** — `tpu`, `cloud-tpu`, `coral-tpu`, `mock-tpu`, `unidirectional`
+- **`tpu.rs` module and `unidirectional_benchmark.rs`** — dead code removed
+- **`sourDough` CI checkout** — removed all 6 `actions/checkout@v4` steps from CI
+
+### Changed
+- **GPU concurrency overhaul** — replaced `WgpuDevice::lock()` RwLock with a three-layer model:
+  `active_encoders: AtomicU32` for lock-free encoder tracking, `gpu_lock: Mutex<()>` for
+  submit/poll serialization, and a bounded yield loop (`brief_encoder_wait`) before poll
+- **`GuardedEncoder` redesign** — now an RAII wrapper holding `Option<CommandEncoder>` and the
+  `active_encoders` Arc; auto-decrements on finish or drop, making the barrier leak-proof
+- **`encoding_guard()` / `encoding_complete()`** — explicit atomic increment/decrement pair
+  applied to all `WgpuDevice` buffer creation, shader compilation, and `ComputeDispatch::submit`
+  to prevent wgpu-core races between resource creation and `device.poll()`
+- **Device-lost discrimination** — `on_uncaptured_error`, `submit_commands`, `poll_safe`, and
+  `submit_and_poll_inner` now only flag `lost = true` for genuine device-lost errors; validation
+  errors are logged or re-panicked without poisoning the shared device for other threads
+- **`BufferPool` concurrency** — `poll_lock` changed to `Mutex`, `drain_pending` checks
+  `active_encoders` before attempting non-blocking poll, `allocate_new` protected with
+  encoding guard
+- **`AsyncSubmitter` / `AsyncReadback`** — updated from `RwLock::write()` to `Mutex::lock()`,
+  added `brief_encoder_wait()` before submissions
+- **`#[allow]` → `#[expect]`** — converted all clippy suppressions to `#[expect(reason)]`
+  for compile-time verification of necessity
+- **`rand` 0.8 → 0.9** — updated to latest rand crate
+- **Clippy tightening** — reduced bulk `Cargo.toml` allows, fixed `type_complexity` with
+  `BoxFuture` type alias, resolved `deref`, `range_plus_one`, struct field order warnings
+
+### Fixed
+- wgpu-core "Buffer does not exist" panics under concurrent GPU access
+- Cascading `DeviceLost` failures from transient validation errors on shared test devices
+- `RwLock` convoy effect causing test hangs at 16+ threads on llvmpipe
+- Unprotected `device.device.create_*()` calls in `expand`, `ComputeDispatch`, buffer and
+  shader creation racing with `device.poll()`
+- NVK reciprocal bug in 3 WGSL shaders — replaced `/ f64(4294967296.0)` with reciprocal
+  multiplication `* f64(2.3283064365386963e-10)` for numerical stability on NVIDIA Vulkan
+
+### Quality
+- 1,791+ test functions, 0 concurrency-related failures at 16 threads on llvmpipe
+- ~80% line coverage (all CPU-testable code covered; remaining gap is GPU-only)
+- `cargo fmt --check` clean
+- `cargo clippy --workspace` clean (zero warnings)
+- `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` clean
+- 3-config check clean (pure math, GPU, full)
+
+## [0.3.1] - March 3, 2026
+
+### Added
+- **73 new tests** — cpu_executor dispatch (Conv2D, MaxPool2D, AvgPool2D, BatchMatMul, all ops),
+  benchmarks (harness, operations, report), device/vendor, validation, cubic_spline
+- **tarpc/JSON-RPC parity** — tarpc service now has matching parameters and full implementations
+  for `fhe_ntt`, `fhe_pointwise_mul`, `compute_dispatch`, `tensor_create`
+
+### Changed
+- **blake3 pure feature** — `features = ["pure"]` eliminates C SIMD compilation dependency
+- **IPC transport constants** — extracted `TARPC_MAX_FRAME_LENGTH`, `TARPC_MAX_CONCURRENT_CONNECTIONS`
+- **println → tracing** — 14 `println!` calls in library code migrated to `tracing::info!`
+  (benchmarks/harness, benchmarks/mod, multi_gpu/pipeline_dispatch)
+- **Placeholder errors** — `channel_shuffle_wgsl` and `diag_new` replaced misleading
+  `InvalidShape { expected: vec![0,0,...] }` with descriptive `InvalidInput { message }`
+- **tarpc `MatmulResult`** — `lhs_id` renamed to `result_id` with `shape` field added
+- **tarpc `DispatchResult`** — redesigned with `tensor_id`, `shape`, `data` fields
+- **tarpc FHE types** — split into `FheNttResult` and `FhePointwiseMulResult` with coefficient vectors
+
+### Removed
+- Unused `_vta_buffer` GPU allocation in `qr_gpu.rs`
+
+### Quality
+- 2,965 unit tests passing, 0 failures
+- ~80% line coverage (all CPU-testable code covered; remaining gap is GPU-only)
+- `cargo fmt --check` clean
+- `cargo clippy --workspace -- -D warnings` clean
+- `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` clean
+- 3-config check clean (pure math, GPU, full)
+
+## [0.3.0] - March 3, 2026
+
+### Added
+- **tarpc service** — 10 strongly-typed RPC endpoints mirroring JSON-RPC 2.0, dual-protocol IPC
+- **UniBin CLI** — `barracuda server`, `doctor`, `validate`, `version` subcommands
+- **`BarracudaError::DeviceLost`** — explicit variant for GPU device loss with `is_retriable()` check
+- **Global `DEVICE_CREATION_LOCK`** — serializes all `wgpu::Adapter::request_device` calls process-wide
+- **Rayon parallelism** — Nelder-Mead solvers and LOO-CV grid search run concurrently
+- `barracuda` registered in `wateringHole/genomeBin/manifest.toml`
+- `.github/workflows/ci.yml` — full CI pipeline (fmt, clippy, deny, doc, test, coverage)
+- `rustfmt.toml`, `deny.toml`, `.cargo/config.toml`
+
+### Removed — Complete toadStool Untangle (S89)
+- **`toadstool-core` dependency** — removed from Cargo.toml, zero cross-deps on any primal
+- **`akida-driver` dependency** — removed from Cargo.toml
+- **`toadstool` feature flag** — removed entirely
+- **`npu-akida` feature flag** — removed entirely
+- **`toadstool_integration.rs`** — deleted (hardware discovery/routing via toadStool)
+- **`npu/ml_backend.rs`** — deleted (Akida NPU execution layer)
+- **`npu/ops/`** — deleted (6 files: matmul, softmax, relu, gelu, layer_norm, mod)
+- **`npu_integration` example** — deleted (required akida-driver)
+- **`e2e_math_pipeline.rs`** — deleted (entire file gated on toadstool)
+- **toadstool-gated tests** — removed from chaos, cross_hardware_parity, hardware_verification
+- **Dead feature flags** — removed `tpu`, `cloud-tpu`, `coral-tpu`, `mock-tpu`, `cuda-comparison`
+
+### Changed
+- **GPU synchronization** — all 11 lock bypass paths fixed; every GPU operation now routes through
+  `WgpuDevice::lock()`, `submit_and_poll_inner`, `read_buffer`, or `poll_safe`
+- **Device error handler** — `on_uncaptured_error` now flags device as lost instead of panicking
+- **Sparse buffer readback** — `read_f64_raw`/`read_i32_raw` accept `&WgpuDevice` for synchronized access
+- **ComputeGraph** — stores `Arc<WgpuDevice>`, uses synchronized submit/poll
+- **AsyncSubmitter/AsyncReadback** — fully synchronized via `WgpuDevice`
+- **Autotune/Calibration** — new `GpuDeviceForCalibration` trait, synchronized submit/poll
+- **Probe runner** — accepts `&WgpuDevice` for synchronized probing
+- **PPPM GPU solver** — stores `Arc<WgpuDevice>`, removed unused `adapter_info` field
+- **Sparsity sampler** — `F: Fn + Sync` bound for parallel Nelder-Mead
+- **Clippy pedantic** — configured in `Cargo.toml` `[lints]` with targeted allows
+- Chaos/E2E tests — removed hardcoded timing assertions, relaxed precision checks for instrumented builds
+
+### Fixed
+- Non-deterministic SIGSEGV from concurrent `request_device` calls racing on kernel DRM descriptors
+- Uncaptured wgpu error handler crashing the process on device loss
+- `elidable_lifetime_names`, `borrow_as_ptr`, `comparison_chain`, `checked_conversions`,
+  `unchecked_time_subtraction` clippy warnings
+- Digamma recurrence test resilience to transient GPU device loss
+
+### Quality
+- 2,965 unit tests + 8 IPC E2E tests passing, 0 failures
+- 29 integration test suites compiling and passing
+- ~80% line coverage (unit tests via llvm-cov)
+- Cross-dependencies on toadStool: **ZERO**
+- `cargo clippy --workspace -- -D warnings` clean
+- `cargo fmt --all` clean
+- `cargo deny check` clean
+
+## [0.2.0] - March 2, 2026
+
+### Added
+- Full barracuda compute library extracted from toadStool (956 .rs, 767 WGSL shaders, 61 tests)
+- `validate_gpu` binary — canary suite for GPU correctness (FHE NTT, matmul, DF64, pointwise mul)
+- `barracuda-core` crate wired to compute library (device discovery, health reporting)
+- 5 examples: device_capabilities, esn_demo, fhe_ntt_validation, npu_integration, pppm_debug
+- Optional feature gates: `toadstool` (toadstool-core integration), `npu-akida` (Akida NPU)
+
+### Changed
+- `DeviceSelection` and `HardwareWorkload` enums moved to `device/mod.rs` (always available)
+- MSRV bumped to 1.87 (code uses `is_multiple_of`)
+
+### Quality
+- 2,832 lib tests passing, 0 failures
+- 20+ integration test binaries compiling and passing
+- `cargo clippy -- -D warnings` clean
+- `cargo fmt` clean
+
+## [0.1.0] - March 2, 2026
+
+### Added
+- Initial scaffold via sourDough
+- `barracuda-core` primal lifecycle (PrimalLifecycle, PrimalHealth)
+- `BarracudaError` type with device, shader, shape, dispatch variants
+- Workspace configuration (wgpu 22, naga 22.1, AGPL-3.0-or-later) — upgraded to wgpu 28 + naga 28 in 0.3.3
